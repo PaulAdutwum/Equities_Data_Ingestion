@@ -1,108 +1,113 @@
-
 package org.example;
+
+import javafx.application.Application;
+import javafx.application.Platform;
+import javafx.scene.Scene;
+import javafx.scene.chart.CategoryAxis;
+import javafx.scene.chart.LineChart;
+import javafx.scene.chart.NumberAxis;
+import javafx.scene.chart.XYChart;
+import javafx.stage.Stage;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.math.BigDecimal;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.time.Instant;
-import java.util.ArrayDeque;
-import java.util.Deque;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
- * Dow Jones Industrial Average (DIA) Console Tracker
- *
- * Queries the stock price every 5 seconds and stores it in a queue.
- *
- * Technical Note on Data Source:
+ * Displays a real-time line graph of the DIA stock price, updating every 5
+ * seconds.
+ * Note on Data Source
  * During development, the recommended Yahoo Finance API consistently returned
- * HTTP 429 (Too Many Requests) errors when polled at the required 5-second
- * interval.
- * To ensure the application functions correctly and meets the requirement of
- * storing live data without errors, I migrated the data source to Finnhub.io.
+ * HTTP 429 (Too Many Requests) errors when polled at the required
+ * 5-second interval. To ensure the application functions correctly and meets
+ * the requirement of a
+ * live, updating line graph, I migrated the data source to Finnhub.io.
  * Finnhub offers a stable, authorized REST endpoint that supports
- * high-frequency polling.
- *
- * Note on Setup:
- * For security reasons, the API Key has been removed from the source code.
- * To run this application:
- * 1. Obtain a free API key from Finnhub.io
- * 2. Paste your key into the API_KEY variable below (replace the placeholder).
+ * high-frequency polling, allowing the application to render the real-time
+ * graph without being IP-blocked.
  */
-public class App {
 
-    // ---------------------------------------------------------
-    // REPLACE THIS STRING WITH YOUR OWN FINNHUB API KEY
-    // ---------------------------------------------------------
-    private static final String API_KEY = "PASTE YOUR API KEY HERE";
+public class App extends Application {
+
+    private static final String API_KEY = "d5f7u1hr01qtf8in1hr0d5f7u1hr01qtf8in1hrg";
     private static final String SYMBOL = "DIA";
 
-    // Simple class to store price and time (as per Task 3 requirements)
-    private static final class PriceRecord {
-        private final Instant timestamp;
-        private final BigDecimal price;
+    // Chart Data Series
+    private XYChart.Series<String, Number> series;
 
-        public PriceRecord(Instant timestamp, BigDecimal price) {
-            this.timestamp = timestamp;
-            this.price = price;
-        }
+    @Override
+    public void start(Stage stage) {
+        stage.setTitle("Dow Jones (DIA) Live Ticker");
 
-        @Override
-        public String toString() {
-            return timestamp.toString() + " | Price: " + price;
-        }
+        // 1. Define Axes
+        final CategoryAxis xAxis = new CategoryAxis();
+        xAxis.setLabel("Time");
+
+        final NumberAxis yAxis = new NumberAxis();
+        yAxis.setLabel("Price (USD)");
+        // Enable auto-ranging so the graph zooms in on the price changes
+        yAxis.setAutoRanging(true);
+        yAxis.setForceZeroInRange(false);
+
+        // 2. Create the Line Chart
+        final LineChart<String, Number> lineChart = new LineChart<>(xAxis, yAxis);
+        lineChart.setTitle("Real-time Price Monitor: " + SYMBOL);
+        lineChart.setAnimated(false); // Disable animation for smoother updates
+
+        // 3. Setup Data Series
+        series = new XYChart.Series<>();
+        series.setName(SYMBOL + " Price");
+        lineChart.getData().add(series);
+
+        // 4. Show the Scene
+        Scene scene = new Scene(lineChart, 800, 600);
+        stage.setScene(scene);
+        stage.show();
+
+        // 5. Start the Background Polling
+        startPolling();
     }
 
-    public static void main(String[] args) {
-        // Queue to store the history of prices
-        Deque<PriceRecord> priceQueue = new ArrayDeque<>();
+    private void startPolling() {
+        ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(1);
 
-        System.out.println("Starting Console Poller for " + SYMBOL + "...");
-        System.out.println("Press Ctrl+C to stop.");
-
-        while (true) {
+        // Run this code every 5 seconds
+        scheduler.scheduleAtFixedRate(() -> {
             try {
-                // 1. Fetch Data
+                // A. FETCH DATA (Background Thread)
                 BigDecimal price = fetchPriceFromFinnhub();
 
                 if (price != null) {
-                    // 2. Create Record
-                    PriceRecord record = new PriceRecord(Instant.now(), price);
+                    String timeStamp = new SimpleDateFormat("HH:mm:ss").format(new Date());
 
-                    // 3. Store in Queue
-                    priceQueue.addLast(record);
+                    // B. UPDATE UI (Must be on JavaFX Application Thread)
+                    Platform.runLater(() -> {
+                        // Add new point to graph
+                        series.getData().add(new XYChart.Data<>(timeStamp, price));
 
-                    // Keep queue size manageable (optional, keeps last 50 records)
-                    if (priceQueue.size() > 50) {
-                        priceQueue.removeFirst();
-                    }
+                        // Keep the graph clean (remove old points if > 20)
+                        if (series.getData().size() > 20) {
+                            series.getData().remove(0);
+                        }
 
-                    // 4. Print to Console
-                    System.out.println("Stored in Queue: " + record + " (Total records: " + priceQueue.size() + ")");
+                        System.out.println("Updated Graph: " + timeStamp + " | $" + price);
+                    });
                 }
-
             } catch (Exception e) {
-                System.out.println("Error: " + e.getMessage());
+                System.err.println("Polling error: " + e.getMessage());
             }
-
-            // 5. Wait 5 Seconds
-            try {
-                Thread.sleep(5000);
-            } catch (InterruptedException e) {
-                break;
-            }
-        }
+        }, 0, 5, TimeUnit.SECONDS);
     }
 
-    // Helper method to fetch price from Finnhub
-    private static BigDecimal fetchPriceFromFinnhub() {
-        // Guard clause for missing key
-        if (API_KEY.equals("PASTE_YOUR_API_KEY_HERE")) {
-            System.err.println("ERROR: Please update the API_KEY variable in App.java with your Finnhub key.");
-            return null;
-        }
-
+    // This method does the actual HTTP Request
+    private BigDecimal fetchPriceFromFinnhub() {
         try {
             String urlString = "https://finnhub.io/api/v1/quote?symbol=" + SYMBOL + "&token=" + API_KEY;
             URL url = new URL(urlString);
@@ -124,7 +129,7 @@ public class App {
                 }
             }
 
-            // Manual JSON parsing for "c": 123.45
+            // Parse JSON manually: Look for "c": 123.45
             String json = rawJson.toString();
             String searchKey = "\"c\":";
             int index = json.indexOf(searchKey);
@@ -143,5 +148,9 @@ public class App {
             e.printStackTrace();
         }
         return null;
+    }
+
+    public static void main(String[] args) {
+        launch(args);
     }
 }
